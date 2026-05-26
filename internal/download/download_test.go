@@ -2,6 +2,7 @@ package download_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -65,4 +66,78 @@ func TestDownloader_Geocode(t *testing.T) {
 			require.NotEmpty(t, addr.Longitude)
 		}
 	}
+}
+
+// badSenzingFile creates a temp file containing invalid JSON and returns its
+// path.  The caller is responsible for cleanup (deferred via t.Cleanup).
+func badSenzingFile(t *testing.T) string {
+	t.Helper()
+	f, err := os.CreateTemp("", "bad-senzing-*.jsonl")
+	require.NoError(t, err)
+	_, err = f.WriteString("{invalid json content")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	t.Cleanup(func() { os.Remove(f.Name()) })
+	return f.Name()
+}
+
+func TestDownloader_RefreshAll_IgnoresConfiguredDownloadError(t *testing.T) {
+	logger := log.NewTestLogger()
+	badFile := badSenzingFile(t)
+
+	const listName search.SourceList = "senzing-bad-ignored"
+
+	conf := download.Config{
+		Senzing: []download.SenzingList{
+			{SourceList: listName, Location: "file://" + badFile},
+		},
+		IgnoredDownloadErrors: []search.SourceList{listName},
+	}
+	dl, err := download.NewDownloader(logger, conf, nil)
+	require.NoError(t, err)
+
+	stats, err := dl.RefreshAll(context.Background())
+	require.NoError(t, err, "error for configured IgnoredDownloadErrors list should be suppressed")
+	require.NotNil(t, stats)
+	// The failing list must not appear in stats; other lists are unaffected.
+	require.Empty(t, stats.Lists["senzing-bad-ignored"])
+}
+
+func TestDownloader_RefreshAll_DoesNotIgnoreUnconfiguredDownloadError(t *testing.T) {
+	logger := log.NewTestLogger()
+	badFile := badSenzingFile(t)
+
+	const listName search.SourceList = "senzing-bad-not-ignored"
+
+	conf := download.Config{
+		Senzing: []download.SenzingList{
+			{SourceList: listName, Location: "file://" + badFile},
+		},
+		// IgnoredDownloadErrors intentionally empty
+	}
+	dl, err := download.NewDownloader(logger, conf, nil)
+	require.NoError(t, err)
+
+	_, err = dl.RefreshAll(context.Background())
+	require.Error(t, err, "error for list not in IgnoredDownloadErrors must propagate")
+}
+
+func TestDownloader_RefreshAll_UnknownIgnoredDownloadErrors(t *testing.T) {
+	logger := log.NewTestLogger()
+
+	conf := download.Config{
+		InitialDataDirectory: filepath.Join("..", "..", "test", "testdata"),
+		IncludedLists: []search.SourceList{
+			search.SourceUSOFAC,
+		},
+		// "completely-unknown" is neither a standard list nor a configured
+		// OpenSanctions/Senzing list, so RefreshAll must reject it.
+		IgnoredDownloadErrors: []search.SourceList{"completely-unknown"},
+	}
+	dl, err := download.NewDownloader(logger, conf, nil)
+	require.NoError(t, err)
+
+	_, err = dl.RefreshAll(context.Background())
+	require.Error(t, err, "unknown list in IgnoredDownloadErrors must be rejected")
+	require.Contains(t, err.Error(), "completely-unknown")
 }

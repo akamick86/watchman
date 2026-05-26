@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/moov-io/base/log"
 	"github.com/moov-io/watchman/pkg/download"
@@ -14,17 +15,19 @@ import (
 	"github.com/moov-io/watchman/pkg/sources/senzing"
 )
 
-func loadSenzingRecords(ctx context.Context, logger log.Logger, config Config, responseCh chan preparedList) error {
+func loadSenzingRecords(ctx context.Context, logger log.Logger, config Config, ignoredLists []search.SourceList, responseCh chan preparedList) error {
 	params := senzingDownload{
-		lists:  config.Senzing,
-		config: config,
+		lists:        config.Senzing,
+		config:       config,
+		ignoredLists: ignoredLists,
 	}
 	return prepareSenzingRecords(ctx, logger, params, responseCh)
 }
 
 type senzingDownload struct {
-	lists  []SenzingList
-	config Config
+	lists        []SenzingList
+	config       Config
+	ignoredLists []search.SourceList
 
 	downloadOptions []download.Option
 }
@@ -52,6 +55,10 @@ func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzin
 
 		entities, err := senzing.ReadEntities(rc, source)
 		if err != nil {
+			if slices.Contains(params.ignoredLists, source) {
+				logger.Warn().Logf("ignoring error parsing %s: %v", source, err)
+				continue
+			}
 			return fmt.Errorf("parsing %s failed: %w", source, err)
 		}
 
