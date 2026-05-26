@@ -33,41 +33,46 @@ type senzingDownload struct {
 }
 
 func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzingDownload, responseCh chan preparedList) error {
-	locations := make(map[string]string)
-
-	for _, loc := range params.lists {
-		locations[string(loc.SourceList)] = loc.Location
-	}
-
 	dl := download.New(logger, nil, params.downloadOptions...)
 	initialDir := initialDataDirectory(params.config)
 
-	files, err := dl.GetFiles(ctx, initialDir, locations)
-	if err != nil {
-		// Check if every list in this aggregate batch is in the ignored set.
-		allIgnored := true
-		for _, loc := range params.lists {
-			if !slices.Contains(params.ignoredLists, loc.SourceList) {
-				allIgnored = false
-				break
-			}
-		}
-		if allIgnored && len(params.lists) > 0 {
-			logger.Warn().Logf("ignoring download error for senzing lists: %v", err)
-			return nil
-		}
-		return fmt.Errorf("loading senzing files: %v", err)
-	}
-	defer files.Close()
+	// Download and process each list individually so that failures are
+	// per-source.  This avoids a mixed ignored/non-ignored batch where an
+	// ignored list's download failure would prevent non-ignored lists from
+	// loading.
+	for _, loc := range params.lists {
+		source := loc.SourceList
+		ignored := slices.Contains(params.ignoredLists, source)
 
-	for src, contents := range files {
-		source := search.SourceList(src)
+		locations := map[string]string{
+			string(source): loc.Location,
+		}
+
+		files, err := dl.GetFiles(ctx, initialDir, locations)
+		if err != nil {
+			if ignored {
+				logger.Warn().Logf("ignoring download error for %s: %v", source, err)
+				continue
+			}
+			return fmt.Errorf("loading senzing file %s: %v", source, err)
+		}
+
+		contents, ok := files[string(source)]
+		if !ok {
+			files.Close()
+			if ignored {
+				logger.Warn().Logf("ignoring download failure for %s: file not available", source)
+				continue
+			}
+			return fmt.Errorf("download failed for senzing list %s: file not available", source)
+		}
 
 		rc, hashbuf := hashWriter(contents)
 
 		entities, err := senzing.ReadEntities(rc, source)
 		if err != nil {
-			if slices.Contains(params.ignoredLists, source) {
+			files.Close()
+			if ignored {
 				logger.Warn().Logf("ignoring error parsing %s: %v", source, err)
 				continue
 			}
@@ -75,11 +80,12 @@ func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzin
 		}
 
 		if len(entities) == 0 && params.config.ErrorOnEmptyList {
-			if slices.Contains(params.ignoredLists, source) {
+			files.Close()
+			if ignored {
 				logger.Warn().Logf("ignoring empty list for %s", source)
 				continue
 			}
-			return fmt.Errorf("no entities parsed from senzing lists: %#v", source)
+			return fmt.Errorf("no entities parsed from senzing list: %#v", source)
 		}
 
 		responseCh <- preparedList{
@@ -87,6 +93,8 @@ func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzin
 			Entities: entities,
 			Hash:     calculateHash(hashbuf.Bytes()),
 		}
+
+		files.Close()
 	}
 
 	return nil

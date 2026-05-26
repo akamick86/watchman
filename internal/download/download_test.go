@@ -134,6 +134,40 @@ func TestDownloader_RefreshAll_DoesNotIgnoreUnconfiguredDownloadError(t *testing
 	require.Error(t, err, "error for list not in IgnoredDownloadErrors must propagate")
 }
 
+// TestDownloader_RefreshAll_IgnoredDownloadError_MixedBatch verifies that when
+// a Senzing batch contains both an ignored and a non-ignored list, a download
+// failure for the ignored list does not prevent the non-ignored list from loading.
+func TestDownloader_RefreshAll_IgnoredDownloadError_MixedBatch(t *testing.T) {
+	logger := log.NewTestLogger()
+
+	goodFile, err := filepath.Abs(filepath.Join("..", "..", "pkg", "sources", "senzing", "testdata", "persons.jsonl"))
+	require.NoError(t, err)
+
+	const ignoredList search.SourceList = "senzing-missing-ignored"
+	const goodList search.SourceList = "senzing-good"
+
+	conf := download.Config{
+		Senzing: []download.SenzingList{
+			{SourceList: ignoredList, Location: "file:///nonexistent/path.jsonl"},
+			{SourceList: goodList, Location: "file://" + goodFile},
+		},
+		IgnoredDownloadErrors: []search.SourceList{ignoredList},
+	}
+	dl, err := download.NewDownloader(logger, conf, nil)
+	require.NoError(t, err)
+
+	stats, err := dl.RefreshAll(context.Background())
+	require.NoError(t, err, "ignored list download failure must not fail the refresh")
+	require.NotNil(t, stats)
+
+	// The ignored list must not appear.
+	require.Empty(t, stats.Lists[string(ignoredList)])
+
+	// The non-ignored list must have loaded successfully.
+	require.Equal(t, 3, stats.Lists[string(goodList)], "non-ignored list should load")
+	require.NotEmpty(t, stats.ListHashes[string(goodList)])
+}
+
 func TestDownloader_RefreshAll_UnknownIgnoredDownloadErrors(t *testing.T) {
 	logger := log.NewTestLogger()
 
