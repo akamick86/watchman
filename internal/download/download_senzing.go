@@ -44,6 +44,18 @@ func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzin
 
 	files, err := dl.GetFiles(ctx, initialDir, locations)
 	if err != nil {
+		// Check if every list in this aggregate batch is in the ignored set.
+		allIgnored := true
+		for _, loc := range params.lists {
+			if !slices.Contains(params.ignoredLists, loc.SourceList) {
+				allIgnored = false
+				break
+			}
+		}
+		if allIgnored && len(params.lists) > 0 {
+			logger.Warn().Logf("ignoring download error for senzing lists: %v", err)
+			return nil
+		}
 		return fmt.Errorf("loading senzing files: %v", err)
 	}
 	defer files.Close()
@@ -63,6 +75,10 @@ func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzin
 		}
 
 		if len(entities) == 0 && params.config.ErrorOnEmptyList {
+			if slices.Contains(params.ignoredLists, source) {
+				logger.Warn().Logf("ignoring empty list for %s", source)
+				continue
+			}
 			return fmt.Errorf("no entities parsed from senzing lists: %#v", source)
 		}
 

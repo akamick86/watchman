@@ -33,7 +33,7 @@ type Config struct {
 	//
 	// Use the IGNORED_DOWNLOAD_ERRORS environment variable to set this at runtime
 	// using a comma-separated list of source-list names.
-	IgnoredDownloadErrors []search.SourceList
+	IgnoredDownloadErrors []search.SourceList `yaml:"IgnoredDownloadErrors"`
 
 	OpenSanctions OpenSanctionsConfig
 	Senzing       []SenzingList

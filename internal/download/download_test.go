@@ -88,6 +88,11 @@ func TestDownloader_RefreshAll_IgnoresConfiguredDownloadError(t *testing.T) {
 	const listName search.SourceList = "senzing-bad-ignored"
 
 	conf := download.Config{
+		InitialDataDirectory: filepath.Join("..", "..", "test", "testdata"),
+		ErrorOnEmptyList:     true,
+		IncludedLists: []search.SourceList{
+			search.SourceUSOFAC,
+		},
 		Senzing: []download.SenzingList{
 			{SourceList: listName, Location: "file://" + badFile},
 		},
@@ -99,8 +104,15 @@ func TestDownloader_RefreshAll_IgnoresConfiguredDownloadError(t *testing.T) {
 	stats, err := dl.RefreshAll(context.Background())
 	require.NoError(t, err, "error for configured IgnoredDownloadErrors list should be suppressed")
 	require.NotNil(t, stats)
-	// The failing list must not appear in stats; other lists are unaffected.
+
+	// The failing list must not appear in stats.
 	require.Empty(t, stats.Lists["senzing-bad-ignored"])
+
+	// The successful OFAC list must still be loaded.
+	ofacName := string(search.SourceUSOFAC)
+	require.Greater(t, stats.Lists[ofacName], 100, "OFAC entities should be present")
+	require.NotEmpty(t, stats.ListHashes[ofacName], "OFAC hash should be set")
+	require.Greater(t, len(stats.Entities), 100, "total entities should include OFAC records")
 }
 
 func TestDownloader_RefreshAll_DoesNotIgnoreUnconfiguredDownloadError(t *testing.T) {
