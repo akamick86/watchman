@@ -41,60 +41,62 @@ func prepareSenzingRecords(ctx context.Context, logger log.Logger, params senzin
 	// ignored list's download failure would prevent non-ignored lists from
 	// loading.
 	for _, loc := range params.lists {
-		source := loc.SourceList
-		ignored := slices.Contains(params.ignoredLists, source)
+		err := func(loc SenzingList) error {
+			source := loc.SourceList
+			ignored := slices.Contains(params.ignoredLists, source)
 
-		locations := map[string]string{
-			string(source): loc.Location,
-		}
+			locations := map[string]string{
+				string(source): loc.Location,
+			}
 
-		files, err := dl.GetFiles(ctx, initialDir, locations)
+			files, err := dl.GetFiles(ctx, initialDir, locations)
+			if err != nil {
+				if ignored {
+					logger.Warn().Logf("ignoring download error for %s: %v", source, err)
+					return nil
+				}
+				return fmt.Errorf("loading senzing file %s: %v", source, err)
+			}
+			defer files.Close()
+
+			contents, ok := files[string(source)]
+			if !ok {
+				if ignored {
+					logger.Warn().Logf("ignoring download failure for %s: file not available", source)
+					return nil
+				}
+				return fmt.Errorf("download failed for senzing list %s: file not available", source)
+			}
+
+			rc, hashbuf := hashWriter(contents)
+
+			entities, err := senzing.ReadEntities(rc, source)
+			if err != nil {
+				if ignored {
+					logger.Warn().Logf("ignoring error parsing %s: %v", source, err)
+					return nil
+				}
+				return fmt.Errorf("parsing %s failed: %w", source, err)
+			}
+
+			if len(entities) == 0 && params.config.ErrorOnEmptyList {
+				if ignored {
+					logger.Warn().Logf("ignoring empty list for %s", source)
+					return nil
+				}
+				return fmt.Errorf("no entities parsed from senzing list: %#v", source)
+			}
+
+			responseCh <- preparedList{
+				ListName: source,
+				Entities: entities,
+				Hash:     calculateHash(hashbuf.Bytes()),
+			}
+			return nil
+		}(loc)
 		if err != nil {
-			if ignored {
-				logger.Warn().Logf("ignoring download error for %s: %v", source, err)
-				continue
-			}
-			return fmt.Errorf("loading senzing file %s: %v", source, err)
+			return err
 		}
-
-		contents, ok := files[string(source)]
-		if !ok {
-			files.Close()
-			if ignored {
-				logger.Warn().Logf("ignoring download failure for %s: file not available", source)
-				continue
-			}
-			return fmt.Errorf("download failed for senzing list %s: file not available", source)
-		}
-
-		rc, hashbuf := hashWriter(contents)
-
-		entities, err := senzing.ReadEntities(rc, source)
-		if err != nil {
-			files.Close()
-			if ignored {
-				logger.Warn().Logf("ignoring error parsing %s: %v", source, err)
-				continue
-			}
-			return fmt.Errorf("parsing %s failed: %w", source, err)
-		}
-
-		if len(entities) == 0 && params.config.ErrorOnEmptyList {
-			files.Close()
-			if ignored {
-				logger.Warn().Logf("ignoring empty list for %s", source)
-				continue
-			}
-			return fmt.Errorf("no entities parsed from senzing list: %#v", source)
-		}
-
-		responseCh <- preparedList{
-			ListName: source,
-			Entities: entities,
-			Hash:     calculateHash(hashbuf.Bytes()),
-		}
-
-		files.Close()
 	}
 
 	return nil

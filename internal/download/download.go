@@ -409,7 +409,11 @@ func getIncludedLists(conf Config) []search.SourceList {
 // environment variable (comma-separated, same format as IncludedLists).
 func getIgnoredDownloadErrors(conf Config) []search.SourceList {
 	out := make([]search.SourceList, 0, len(conf.IgnoredDownloadErrors))
-	out = append(out, conf.IgnoredDownloadErrors...)
+	for _, v := range conf.IgnoredDownloadErrors {
+		if list := search.SourceList(strings.ToLower(strings.TrimSpace(string(v)))); list != "" {
+			out = append(out, list)
+		}
+	}
 
 	if fromEnvStr := strings.TrimSpace(os.Getenv("IGNORED_DOWNLOAD_ERRORS")); fromEnvStr != "" {
 		for _, v := range strings.Split(fromEnvStr, ",") {
@@ -435,10 +439,10 @@ func validateIgnoredDownloadErrors(conf Config, ignoredLists []search.SourceList
 	allValid := make([]search.SourceList, len(knownDownloadableLists))
 	copy(allValid, knownDownloadableLists)
 	for _, l := range conf.OpenSanctions.Lists {
-		allValid = append(allValid, l.SourceList)
+		allValid = append(allValid, search.SourceList(strings.ToLower(strings.TrimSpace(string(l.SourceList)))))
 	}
 	for _, l := range conf.Senzing {
-		allValid = append(allValid, l.SourceList)
+		allValid = append(allValid, search.SourceList(strings.ToLower(strings.TrimSpace(string(l.SourceList)))))
 	}
 
 	for _, ignored := range ignoredLists {
